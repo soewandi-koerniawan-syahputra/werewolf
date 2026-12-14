@@ -132,10 +132,10 @@ function resolveNight(n, withWitch, withExtra = true) {
     if (!t || !alive(t)) return;
     if (o.noGood && ROLES[t.role].side === "good") { events.push({ kind: "fail", text: `${t.name} gagal dibunuh ${by} karena Fruit Brute adalah Werewolf terakhir` }); return; }
     if (o.onlyWolf && badAlive && !isBad(t)) { events.push({ kind: "fail", text: `${t.name} gagal dibunuh ${by} karena bukan Werewolf` }); return; }
-    if (t.protected) { events.push({ kind: "fail", text: `${t.name} tidak bisa dibunuh karena dilindungi Priest` }); return; }
-    if (t.banished) { events.push({ kind: "fail", text: `${t.name} tidak bisa dibunuh karena sedang dibanish (Old Hag)` }); return; }
-    if (t.shielded) { events.push({ kind: "fail", text: `${t.name} gagal dibunuh ${by} karena dilindungi Bodyguard` }); return; }
-    if (t.witchSaved || witchSaved === t.id) { events.push({ kind: "fail", text: `${t.name} gagal dibunuh ${by} karena dilindungi Witch` }); return; }
+    if (t.protected) { events.push({ kind: "fail", text: `${t.name} tidak bisa dibunuh ${by} karena dilindungi Priest`, ...(o.huntress && {huntress:true}) }); return; }
+    if (t.banished) { events.push({ kind: "fail", text: `${t.name} tidak bisa dibunuh ${by} karena sedang dibanish (Old Hag)` }); if (o.huntress) events[events.length-1].huntress = true; return; }
+    if (t.shielded) { events.push({ kind: "fail", text: `${t.name} gagal dibunuh ${by} karena dilindungi Bodyguard`, ...(o.huntress && {huntress:true}) }); return; }
+    if (t.witchSaved || witchSaved === t.id) { events.push({ kind: "fail", text: `${t.name} gagal dibunuh ${by} karena dilindungi Witch`, ...(o.huntress && {huntress:true}) }); return; }
     // mark huntress usage on the event
     if (o.huntress) {
       events.push({ kind: "death", target: t.id, huntress: true, text: `${t.name} dibunuh Huntress` });
@@ -193,8 +193,8 @@ function resolveNight(n, withWitch, withExtra = true) {
     switch (s.action) {
       case "kill": tryKill(t.id, s.role, { onlyWolf: s.role === "Chupacabra", vampire: s.role === "Vampire" }); break;
       case "huntress":
-        // Huntress respects banish protection like all other kills
-        if (alive(t)) tryKill(t.id, "Huntress", { huntress: true });
+        // Huntress respects banish/shield/protect like all other kills; huntressUsed set via event flag
+        tryKill(t.id, `Huntress (${nameOf(s.actor)})`, { huntress: true });
         break;
       case "banish":
         if (alive(t)) { t.banished = true; events.push({ kind: "status", status: "banished", target: t.id, text: `${t.name} dibanish oleh Old Hag (${nameOf(s.actor)}) — aman dari pembunuhan dan voting malam ini` }); }
@@ -389,16 +389,18 @@ function commitNight() {
       return;
     }
     const t = find(e.target);
+    if (e.kind === "death" && e.huntress) game.huntressUsed = true;
+    if (e.kind === "fail" && e.huntress) game.huntressUsed = true;
     if (!t) return;
     if (e.kind === "status") { t[e.status] = true; if (e.status === "muted") game.mutePick = t.id; }
     if (e.kind === "convert") {
       t.role = e.role;
       if (e.alpha) { game.alphaDone = game.alphaDone || []; game.alphaDone.push(e.by); }
-      if (e.cursed) t.wasCursed = true; // flag agar bisa disebut di banner kemenangan
+      if (e.cursed) t.wasCursed = true;
     }
     if (e.kind === "eliminate") { t.votedOut = true; game.troubleUsed = true; }
-    if (e.kind === "death" && e.huntress) game.huntressUsed = true;
   });
+  // Snapshot siapa yang hidup sebelum efek dijalankan (untuk nightDeaths)
   const aliveBefore = new Set(players.filter(alive).map((p) => p.id));
   r.dead.forEach((id) => { const t = find(id); if (t) t.killed = true; });
   // Drunk: Change Card berlaku sekarang (aktif mulai malam berikutnya)
@@ -417,14 +419,14 @@ function commitNight() {
   if (w && w.mode === "kill") game.witch.killUsed = true;
   // Mad Bomber / Hunter yang sudah memilih korban di ringkasan dianggap selesai
   Object.keys(game.night.extra || {}).forEach((aid) => { if (r.dead.has(aid)) game.handled.push(aid); });
+  // lastSummary berisi semua kejadian: kill, fail (dilindungi), convert, status, info
   game.lastSummary = r.events.map(evText);
   game.lastSummary.push(...cascade());
   game.history = game.history || {};
   game.history[game.round] = { night: [...game.lastSummary] };
-  // Kematian malam ini: semua yang hidup sebelum commit dan sekarang mati (termasuk kematian berantai)
   game.nightDeaths = players.filter((p) => aliveBefore.has(p.id) && !alive(p)).map((p) => p.name);
   collectPending();
-  game.dayVoted = players.filter((p) => p.votedOut).map((p) => p.id); // dasar untuk cek "hari tanpa korban voting"
+  game.dayVoted = players.filter((p) => p.votedOut).map((p) => p.id);
   game.phase = "day";
   render();
 }
