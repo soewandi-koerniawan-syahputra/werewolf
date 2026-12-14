@@ -15,7 +15,7 @@ const OTHER_ORDER = [
 
 // game: { round, phase: "night"|"summary"|"day", step, steps, night:{actions,witch}, links, witch, notes, lastSummary, prevShield, shieldPick }
 let game = JSON.parse(localStorage.getItem("ww_game") || "null");
-if (game) { game.handled = game.handled || []; game.pending = game.pending || []; game.night.extra = game.night.extra || {}; }
+if (game) { game.handled = game.handled || []; game.pending = game.pending || []; game.night.extra = game.night.extra || {}; game.priestDied = game.priestDied || []; game.links = game.links || {}; game.links.dire = game.links.dire || null; }
 const saveGame = () => (game ? localStorage.setItem("ww_game", JSON.stringify(game)) : localStorage.removeItem("ww_game"));
 const nameOf = (id) => { const p = find(id); return p ? p.name : "?"; };
 const isBad = (p) => !!(p && p.role && ROLES[p.role].side === "bad");
@@ -78,7 +78,14 @@ function buildSteps(round) {
     g("Nostradamus", "nostra");
     g("Virginia Wolf", "pick", { action: "virginia", label: "Pilih" });
   }
-  if (round === 2) g("Priest", "pick", { action: "protect", label: "Protected" });
+  if (round >= 2) {
+    if (!game.huntressUsed) players.filter((p) => p.role === "Huntress" && alive(p)).forEach((p) =>
+      steps.push({ group: "good", type: "pick", role: "Huntress", actor: p.id, action: "huntress", label: "Kill" }));
+    // Old Hag: diletakkan setelah langkah lain supaya moderator mengisi terlebih dahulu
+    // Banish diaplikasikan langsung via applyPick agar wolf/langkah lain malam itu melihat statusnya
+    players.filter((p) => p.role === "Old Hag" && alive(p)).forEach((p) =>
+      steps.push({ group: "good", type: "pick", role: "Old Hag", actor: p.id, action: "banish", label: "Banish" }));
+  }
   if (round >= 2) g("Bodyguard", "pick", { action: "shield", label: "Shielded" });
   g("Seer", "pick", { action: "seer", label: "Lihat" });
   g("The Count", "count");
@@ -95,9 +102,8 @@ function buildSteps(round) {
 }
 
 function startRound(n) {
-  players.forEach((p) => { p.shielded = false; p.witchSaved = false; }); // shielded & saved (Witch) hanya bertahan 1 ronde
-  game.prevShield = game.shieldPick || null;
-  game.shieldPick = null;
+  players.forEach((p) => { p.shielded = false; p.witchSaved = false; p.banished = false; }); // shielded, saved (Witch), banished hanya bertahan 1 ronde
+  game.prevShield = game.shieldPick || null;  game.shieldPick = null;
   // muted dari Spellcaster hanya berlaku 1 hari; simpan untuk larangan memilih orang yang sama 2x berturut
   if (game.mutePick) { const m = find(game.mutePick); if (m) m.muted = false; }
   game.prevMute = game.mutePick || null;
@@ -127,6 +133,7 @@ function resolveNight(n, withWitch, withExtra = true) {
     if (o.noGood && ROLES[t.role].side === "good") { events.push({ kind: "fail", text: `${t.name} gagal dibunuh ${by} karena Fruit Brute adalah Werewolf terakhir` }); return; }
     if (o.onlyWolf && badAlive && !isBad(t)) { events.push({ kind: "fail", text: `${t.name} gagal dibunuh ${by} karena bukan Werewolf` }); return; }
     if (t.protected) { events.push({ kind: "fail", text: `${t.name} tidak bisa dibunuh karena dilindungi Priest` }); return; }
+    if (t.banished) { events.push({ kind: "fail", text: `${t.name} tidak bisa dibunuh karena sedang dibanish (Old Hag)` }); return; }
     if (t.shielded) { events.push({ kind: "fail", text: `${t.name} gagal dibunuh ${by} karena dilindungi Bodyguard` }); return; }
     if (t.witchSaved || witchSaved === t.id) { events.push({ kind: "fail", text: `${t.name} gagal dibunuh ${by} karena dilindungi Witch` }); return; }
     // Cursed diserang Werewolf: tidak mati, menjadi Werewolf malam berikutnya
@@ -180,7 +187,12 @@ function resolveNight(n, withWitch, withExtra = true) {
     if (!t) return;
     switch (s.action) {
       case "kill": tryKill(t.id, s.role, { onlyWolf: s.role === "Chupacabra", vampire: s.role === "Vampire" }); break;
-      case "mute": events.push({ kind: "status", status: "muted", target: t.id, text: `${t.name} muted oleh Spellcaster` }); break;
+      case "huntress":
+        if (alive(t)) { events.push({ kind: "death", target: t.id, huntress: true, text: `${t.name} dibunuh Huntress (${nameOf(s.actor)})` }); dead.add(t.id); }
+        break;
+      case "banish":
+        if (alive(t)) { t.banished = true; events.push({ kind: "status", status: "banished", target: t.id, text: `${t.name} dibanish oleh Old Hag (${nameOf(s.actor)}) — aman dari pembunuhan malam ini` }); }
+        break;
       case "blobed": case "culted": case "charmed":
         if (alive(t)) events.push({ kind: "status", status: s.action, target: t.id, text: `${t.name} ${s.action}` });
         break;
@@ -245,11 +257,12 @@ function cascade() {
   const out = [];
   if (!game) return out;
   // Pemain protected (Priest) atau shielded (Bodyguard) selamat dari kematian berantai; hubungan itu dianggap selesai
-  const hit = (t, text, src) => {
-    const by = t.protected ? "Priest" : t.shielded ? "Bodyguard" : t.witchSaved ? "Witch" : null;
-    if (by) { out.push(`${t.name} selamat dari ${src} karena dilindungi ${by}`); return; }
+  const hit = (t, text, src, unstoppable = false) => {
+    const by = !unstoppable && (t.protected ? "Priest" : t.shielded ? "Bodyguard" : t.witchSaved ? "Witch" : t.banished ? "Old Hag (banished)" : null);
+    if (by) { out.push(`${t.name} seharusnya mati karena ${src}, tetapi selamat karena dilindungi ${by}`); return; }
     t.killed = true;
     out.push(text);
+    changed = true;
   };
   let changed = true;
   while (changed) {
@@ -265,7 +278,8 @@ function cascade() {
     const V = game.links.virginia;
     if (V) {
       const f = find(V.from), t = find(V.to);
-      if (f && t && !alive(f) && alive(t)) { hit(t, `${t.name} ikut mati karena Virginia Wolf (${f.name}) mati`, "Virginia Wolf"); game.links.virginia = null; changed = true; }
+      // Virginia Wolf death: protection still applies but message shows both trigger and save
+      if (f && t && !alive(f) && alive(t)) { hit(t, `${t.name} ikut mati karena Virginia Wolf (${f.name}) mati`, "Virginia Wolf"); game.links.virginia = null; }
     }
     const DW = game.links.dire;
     if (DW) {
@@ -286,6 +300,17 @@ function cascade() {
       }
     }
   }
+  // Priest protection: remove protected status from the target when Priest dies
+  players.filter((p) => p.role === "Priest" && !alive(p)).forEach((priest) => {
+    if (!game.priestDied) game.priestDied = [];
+    if (!game.priestDied.includes(priest.id)) {
+      game.priestDied.push(priest.id);
+      // Find who this Priest protected and remove it
+      players.forEach((p) => {
+        if (p.protected) { p.protected = false; out.push(`${p.name} tidak lagi dilindungi Priest karena ${priest.name} sudah mati`); }
+      });
+    }
+  });
   return out;
 }
 // Dipanggil app.js saat Killed / Voted out dinyalakan
@@ -361,6 +386,8 @@ function commitNight() {
     if (!t) return;
     if (e.kind === "status") { t[e.status] = true; if (e.status === "muted") game.mutePick = t.id; }
     if (e.kind === "convert") { t.role = e.role; if (e.alpha) { game.alphaDone = game.alphaDone || []; game.alphaDone.push(e.by); } }
+    if (e.kind === "eliminate") { t.votedOut = true; game.troubleUsed = true; }
+    if (e.kind === "death" && e.huntress) game.huntressUsed = true;
   });
   r.dead.forEach((id) => { const t = find(id); if (t) t.killed = true; });
   // Drunk: Change Card berlaku sekarang (aktif mulai malam berikutnya)
@@ -399,6 +426,9 @@ function applyPick(s, idx, targets) {
   } else if (s.action === "protect") {
     if (old) old.protected = false;
     find(targets[0]).protected = true;
+  } else if (s.action === "banish") {
+    if (old) { const ob = find(old.targets[0]); if (ob) ob.banished = false; }
+    const bt = find(targets[0]); if (bt) bt.banished = true;
   } else if (s.action === "dire") game.links.dire = { from: s.actor, to: targets[0] };
   else if (s.action === "doppel") game.links.doppel = { from: s.actor, to: targets[0] };
   else if (s.action === "virginia") game.links.virginia = { from: s.actor, to: targets[0] };
@@ -606,6 +636,19 @@ function advanceRound() {
   game.notes.push(...msgs);
   render();
 }
+// ---------- Prince ----------
+// Jika Prince di-vote out untuk pertama kali, dia selamat dan role-nya terungkap; hanya 1x.
+function handlePrinceVote(id) {
+  const p = find(id);
+  if (!p || p.role !== "Prince") return false;
+  if (game.princeUsed && game.princeUsed.includes(id)) return false; // sudah pernah dipakai
+  game.princeUsed = game.princeUsed || [];
+  game.princeUsed.push(id);
+  p.votedOut = false; // batalkan voted out — dia selamat
+  game.notes.push(`${p.name} (Prince) selamat dari vote out! Role-nya terungkap. Perlindungan ini hanya berlaku 1x.`);
+  return true; // true = Prince menyelamatkan dirinya, vote out dibatalkan
+}
+
 // Voting dimulai dari round 2 (Round 1 tidak ada voting)
 const VOTING_FROM_ROUND = 2;
 const votingOpen = () => !game || game.round >= VOTING_FROM_ROUND;
@@ -767,6 +810,8 @@ function renderGame() {
       if (!p) return;
       if (!canVoteOut()) return;
       p.votedOut = true;
+      // Prince: selamat dari vote out sekali
+      if (handlePrinceVote(p.id)) { render(); return; }
       afterDeathToggle(); // kematian berantai (Cupid, Virginia Wolf, dll.)
       // Langsung ke malam berikutnya, kecuali ada kematian khusus (Hunter/Mad Bomber) yang perlu dipilih atau ada pemenang
       if (game.pending.length || checkWin().length) render();
@@ -809,8 +854,8 @@ $("matchBtn").addEventListener("click", () => {
   if (players.some((p) => !p.role)) return alert("Semua pemain harus punya role (Manual / Random Card) sebelum Match Play.");
   game = { round: 1, phase: "night", step: 0, steps: [], night: { actions: {}, witch: null, extra: {} }, notes: [], lastSummary: [],
     handled: players.filter((p) => !alive(p)).map((p) => p.id), pending: [],
-    cubCounted: players.filter((p) => p.role === "Wolf cub" && !alive(p)).map((p) => p.id), cubExtra: 0, alphaDone: [], troubleUsed: false, dayVoted: [], mutePick: null, prevMute: null,
-    links: { lovers: null, virginia: null, doppel: null }, witch: { saveUsed: false, killUsed: false }, prevShield: null, shieldPick: null };
+    cubCounted: players.filter((p) => p.role === "Wolf cub" && !alive(p)).map((p) => p.id), cubExtra: 0, alphaDone: [], troubleUsed: false, dayVoted: [], mutePick: null, prevMute: null, huntressUsed: false, princeUsed: [],
+    links: { lovers: null, virginia: null, doppel: null, dire: null }, witch: { saveUsed: false, killUsed: false }, prevShield: null, shieldPick: null, priestDied: [] };
   startRound(1);
   render();
   $("gamePanel").scrollIntoView({ behavior: "smooth" });

@@ -111,3 +111,4 @@ ul.log li.convert { border-color: #8e44ad; }
 .remain .pl { display: block; padding: 2px 0; }
 .tag.witchSaved { background: #27ae60; }
 .hist { width: 100%; min-height: 280px; background: #0f1118; color: inherit; border: 1px solid #3a3f58; border-radius: 6px; padding: 8px; font: .85rem/1.45 ui-monospace, Consolas, monospace; resize: vertical; }
+.tag.banished { background: #2c3e50; }

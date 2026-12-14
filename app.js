@@ -4,8 +4,8 @@
 // Isi 'desc' nanti bisa diganti dengan keterangan role masing-masing.
 const ROLE_NAMES = {
   good: ["Villager", "Witch", "Virginia Wolf", "Troublemaker", "The Count", "Seer", "Spellcaster",
-    "Sasquatch", "Revealer", "Priest", "Mentalist", "Mystic Seer", "Mad Bomber", "Drunk", "Hunter",
-    "Leprechaun", "Cursed", "Bodyguard", "Cupid", "Doppelganger"],
+    "Sasquatch", "Revealer", "Priest", "Mentalist", "Mystic Seer", "Mad Bomber", "Drunk", "Hunter", "Huntress",
+    "Leprechaun", "Cursed", "Bodyguard", "Cupid", "Doppelganger", "Old Hag", "Prince"],
   other: ["Vampire", "Tanner", "The Blob", "Nostradamus", "Cult Leader", "Chupacabra", "Count Dracula"],
   bad: ["Werewolf", "Alpha Wolf", "Dire Wolf", "Fruit Brute", "Dream Wolf", "Wolf cub"],
 };
@@ -26,11 +26,14 @@ const ROLE_DESC = {
   "Mad Bomber": "Kamu adalah warga desa biasa. Jika kamu mati, pemain di sebelah kanan dan kiri-mu ikut mati.",
   "Drunk": "Hingga malam keempat kamu adalah warga desa biasa. Setelah itu, Role mu akan berubah.",
   "Hunter": "Kamu adalah warga desa biasa. Jika kamu mati, kamu bisa membunuh satu pemain lain.",
+  "Huntress": "Kamu adalah warga desa biasa. Pada malam hari, kamu punya satu kesempatan untuk membunuh pemain lain.",
   "Leprechaun": "Kamu adalah warga desa biasa. Tiap malam kamu dapat mengalihkan serangan Werewolf ke arah kanan atau kiri.",
   "Cursed": "Kamu adalah warga desa biasa. Jika kamu dibunuh Werewolf, Kamu akan menjadi Werewolf pada malam berikutnya.",
   "Bodyguard": "Kamu adalah warga desa yang tiap malam dapat melindungi satu pemain berbeda dari serangan malam.",
   "Cupid": "Kamu adalah warga desa biasa. Pada malam pertama, pilih antara dua pemain untuk menjadi pasangan. Jika salah satunya mati, pasangannya akan ikut mati.",
   "Doppelganger": "Kamu adalah warga desa biasa. Pada malam pertama, pilih satu pemain. Jika suatu saat pemain itu mati, kamu akan mengambil Role pemain tersebut.",
+  "Old Hag": "Kamu adalah warga desa biasa. Tiap malam kamu memilih satu pemain untuk diusir dari desa.",
+  "Prince": "Kamu adalah warga desa biasa. Jika kamu di-vote out, Role-mu akan terlihat, dan tetap hidup dan vote orang lain untuk out.",
   // Other
   "Vampire": "Kamu terlihat seperti warga biasa. Tiap malam bunuh satu pemain.",
   "Tanner": "Kamu terlihat seperti warga biasa. Kamu menang jika kamu terkena voting eliminasi.",
@@ -62,7 +65,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const find = (id) => players.find((p) => p.id === id);
 
-const resetStatus = (p) => { p.killed = p.votedOut = p.muted = p.protected = p.blobed = p.culted = p.charmed = p.shielded = p.witchSaved = false; };
+const resetStatus = (p) => { p.killed = p.votedOut = p.muted = p.protected = p.blobed = p.culted = p.charmed = p.shielded = p.witchSaved = p.banished = false; };
 const alive = (p) => !p.killed && !p.votedOut;
 
 // ---------- Render ----------
@@ -88,6 +91,8 @@ function playerHtml(p, withRole) {
         ${p.charmed ? '<span class="tag charmed">Charmed</span>' : ""}
         ${p.shielded ? '<span class="tag shielded">Shielded</span>' : ""}
         ${p.witchSaved ? '<span class="tag witchSaved">Saved</span>' : ""}
+        ${p.banished ? '<span class="tag banished">Banished</span>' : ""}
+        ${p.witchSaved ? '<span class="tag witchSaved">Saved</span>' : ""}
       </span>
       <button class="small danger" data-act="remove" data-id="${p.id}" title="Hapus pemain">✕</button>
     </div>
@@ -100,6 +105,7 @@ function playerHtml(p, withRole) {
       <button class="small ${p.muted ? "on" : "secondary"}" data-act="muted" data-id="${p.id}">Muted</button>
       <button class="small ${p.protected ? "on" : "secondary"}" data-act="protected" data-id="${p.id}">Protected</button>
       <button class="small ${p.blobed ? "on" : "secondary"}" data-act="blobed" data-id="${p.id}">Blobed</button>
+      <button class="small ${p.banished ? "on" : "secondary"}" data-act="banished" data-id="${p.id}">Banished</button>
       <button class="small ${p.culted ? "on" : "secondary"}" data-act="culted" data-id="${p.id}">Culted</button>
       <button class="small ${p.charmed ? "on" : "secondary"}" data-act="charmed" data-id="${p.id}">Charmed</button>
       <button class="small ${p.shielded ? "on" : "secondary"}" data-act="shielded" data-id="${p.id}">Shielded</button>
@@ -120,7 +126,7 @@ function render() {
     list.filter(alive).forEach((p) => { (tally[p.role] = tally[p.role] || []).push(p); });
     // Nama pemain + semua tag status yang sedang aktif
     const STATUS = [["muted", "Muted"], ["protected", "Protected"], ["shielded", "Shielded"],
-      ["witchSaved", "Saved"], ["blobed", "Blobed"], ["culted", "Culted"], ["charmed", "Charmed"]];
+      ["witchSaved", "Saved"], ["blobed", "Blobed"], ["culted", "Culted"], ["charmed", "Charmed"], ["banished", "Banished"]];
     const who = (p) => `<span class="pl">${esc(p.name)}` + STATUS.filter(([k]) => p[k])
       .map(([k, label]) => ` <span class="tag ${k}">${label}</span>`).join("") + "</span>";
     const names = ROLE_NAMES[side].filter((r) => tally[r]);
@@ -168,7 +174,7 @@ $("addForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const name = $("nameInput").value.trim();
   if (!name) return;
-  players.push({ id: crypto.randomUUID(), name, role: null, killed: false, muted: false, protected: false, blobed: false, culted: false });
+  players.push({ id: crypto.randomUUID(), name, role: null, killed: false, muted: false, protected: false, blobed: false, culted: false, charmed: false, shielded: false, witchSaved: false, banished: false, votedOut: false });
   $("nameInput").value = "";
   render();
 });
@@ -182,7 +188,7 @@ document.addEventListener("click", (e) => {
   if (act === "remove") { if (confirm(`Hapus ${p.name}?`)) { players = players.filter((x) => x !== p); render(); } }
   else if (act === "killed") { p.killed = !p.killed; if (p.killed) afterDeathToggle(); render(); }
   else if (act === "votedOut") { if (!p.votedOut && typeof canVoteOut === "function" && !canVoteOut()) return alert("Voted out tidak bisa saat ini: Round 1 tidak ada voting, atau hari ini sudah ada pemain yang di-vote out (maksimal 1)."); p.votedOut = !p.votedOut; if (p.votedOut) afterDeathToggle(); render(); }
-  else if (["muted", "protected", "blobed", "culted", "charmed", "shielded"].includes(act)) { p[act] = !p[act]; render(); }
+  else if (["muted", "protected", "blobed", "culted", "charmed", "shielded", "banished"].includes(act)) { p[act] = !p[act]; render(); }
   else if (act === "change") openChange(p);
   else if (act === "reveal") openReveal(p);
 });
