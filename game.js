@@ -136,9 +136,14 @@ function resolveNight(n, withWitch, withExtra = true) {
     if (t.banished) { events.push({ kind: "fail", text: `${t.name} tidak bisa dibunuh karena sedang dibanish (Old Hag)` }); return; }
     if (t.shielded) { events.push({ kind: "fail", text: `${t.name} gagal dibunuh ${by} karena dilindungi Bodyguard` }); return; }
     if (t.witchSaved || witchSaved === t.id) { events.push({ kind: "fail", text: `${t.name} gagal dibunuh ${by} karena dilindungi Witch` }); return; }
+    // mark huntress usage on the event
+    if (o.huntress) {
+      events.push({ kind: "death", target: t.id, huntress: true, text: `${t.name} dibunuh Huntress` });
+      dead.add(t.id); return;
+    }
     // Cursed diserang Werewolf: tidak mati, menjadi Werewolf malam berikutnya
     if (o.wolfTeam && t.role === "Cursed") {
-      events.push({ kind: "convert", target: t.id, role: "Werewolf", text: `${t.name} (Cursed) diserang Werewolf dan menjadi Werewolf malam berikutnya` });
+      events.push({ kind: "convert", target: t.id, role: "Werewolf", cursed: true, text: `${t.name} (Cursed) diserang Werewolf dan menjadi Werewolf malam berikutnya` });
       return;
     }
     // Vampire menyerang Villager: Villager berubah menjadi Vampire (tidak mati)
@@ -188,10 +193,11 @@ function resolveNight(n, withWitch, withExtra = true) {
     switch (s.action) {
       case "kill": tryKill(t.id, s.role, { onlyWolf: s.role === "Chupacabra", vampire: s.role === "Vampire" }); break;
       case "huntress":
-        if (alive(t)) { events.push({ kind: "death", target: t.id, huntress: true, text: `${t.name} dibunuh Huntress (${nameOf(s.actor)})` }); dead.add(t.id); }
+        // Huntress respects banish protection like all other kills
+        if (alive(t)) tryKill(t.id, "Huntress", { huntress: true });
         break;
       case "banish":
-        if (alive(t)) { t.banished = true; events.push({ kind: "status", status: "banished", target: t.id, text: `${t.name} dibanish oleh Old Hag (${nameOf(s.actor)}) — aman dari pembunuhan malam ini` }); }
+        if (alive(t)) { t.banished = true; events.push({ kind: "status", status: "banished", target: t.id, text: `${t.name} dibanish oleh Old Hag (${nameOf(s.actor)}) — aman dari pembunuhan dan voting malam ini` }); }
         break;
       case "blobed": case "culted": case "charmed":
         if (alive(t)) events.push({ kind: "status", status: s.action, target: t.id, text: `${t.name} ${s.action}` });
@@ -385,10 +391,15 @@ function commitNight() {
     const t = find(e.target);
     if (!t) return;
     if (e.kind === "status") { t[e.status] = true; if (e.status === "muted") game.mutePick = t.id; }
-    if (e.kind === "convert") { t.role = e.role; if (e.alpha) { game.alphaDone = game.alphaDone || []; game.alphaDone.push(e.by); } }
+    if (e.kind === "convert") {
+      t.role = e.role;
+      if (e.alpha) { game.alphaDone = game.alphaDone || []; game.alphaDone.push(e.by); }
+      if (e.cursed) t.wasCursed = true; // flag agar bisa disebut di banner kemenangan
+    }
     if (e.kind === "eliminate") { t.votedOut = true; game.troubleUsed = true; }
     if (e.kind === "death" && e.huntress) game.huntressUsed = true;
   });
+  const aliveBefore = new Set(players.filter(alive).map((p) => p.id));
   r.dead.forEach((id) => { const t = find(id); if (t) t.killed = true; });
   // Drunk: Change Card berlaku sekarang (aktif mulai malam berikutnya)
   game.steps.forEach((s) => { if (s.type === "drunk" && s.done) { const d = find(s.actor); if (d && d.role === "Drunk") d.role = s.done; } });
@@ -410,6 +421,8 @@ function commitNight() {
   game.lastSummary.push(...cascade());
   game.history = game.history || {};
   game.history[game.round] = { night: [...game.lastSummary] };
+  // Kematian malam ini: semua yang hidup sebelum commit dan sekarang mati (termasuk kematian berantai)
+  game.nightDeaths = players.filter((p) => aliveBefore.has(p.id) && !alive(p)).map((p) => p.name);
   collectPending();
   game.dayVoted = players.filter((p) => p.votedOut).map((p) => p.id); // dasar untuk cek "hari tanpa korban voting"
   game.phase = "day";
@@ -677,9 +690,15 @@ function checkWin() {
   const wins = [];
 
   const bad = cnt(isBad), vamp = cnt((p) => p.role === "Vampire"), chupa = cnt((p) => p.role === "Chupacabra");
-  if (bad > 0 && bad >= half) wins.push({ side: "bad", text: `Bad Side menang (${bad} dari ${total} pemain tersisa)` });
-  if (vamp > 0 && vamp >= half) wins.push({ side: "other", text: `Vampire menang (${vamp} dari ${total} pemain tersisa)` });
-  if (chupa > 0 && chupa >= half) wins.push({ side: "other", text: `Chupacabra menang (${chupa} dari ${total} pemain tersisa)` });
+  const badNames = () => al.filter(isBad).map((p) => p.name).join(", ");
+  const vampNames = () => al.filter((p) => p.role === "Vampire").map((p) => p.name).join(", ");
+  const chupaNames = () => al.filter((p) => p.role === "Chupacabra").map((p) => p.name).join(", ");
+  if (bad > 0 && bad >= half) wins.push({ side: "bad", text: `Bad Side menang — ${bad} dari ${total} pemain tersisa (${badNames()})` });
+  if (vamp > 0 && vamp >= half) wins.push({ side: "other", text: `Vampire menang — ${vamp} dari ${total} pemain tersisa (${vampNames()})` });
+  if (chupa > 0 && chupa >= half) wins.push({ side: "other", text: `Chupacabra menang — ${chupa} dari ${total} pemain tersisa (${chupaNames()})` });
+  // Cursed yang baru berubah jadi Werewolf menang bersama Bad Side
+  const cursedWon = players.filter((p) => p.role === "Werewolf" && p.wasCursed && alive(p));
+  if (cursedWon.length) cursedWon.forEach((p) => wins.push({ side: "bad", text: `${p.name} (dahulu Cursed) menang bersama Bad Side` }));
   // Alpha Wolf yang sudah mati tapi belum memakai kekuatannya: Good Side belum menang
   if (bad === 0 && vamp === 0 && chupa === 0 && !alphaPending()) wins.push({ side: "good", text: "Good Side menang (semua Bad Side, Vampire, dan Chupacabra sudah mati)" });
 
@@ -779,14 +798,20 @@ function renderGame() {
         <button id="commitBtn">Terapkan &amp; lanjut ke Siang</button>
       </div>`;
   } else {
-    body = `<h3>Hasil malam Round ${game.round}</h3>${listHtml(game.lastSummary || [], "Tidak ada kejadian.")}
+    const nd = game.nightDeaths || [];
+    const deathInfo = nd.length > 0
+      ? `<p><b>Jumlah Kematian:</b> ${nd.length} pemain — <b>${esc(nd.join(", "))}</b></p>`
+      : `<p><b>Jumlah Kematian:</b> 0 pemain (tidak ada yang mati malam ini)</p>`;
+    body = `<h3>Hasil malam Round ${game.round}</h3>${deathInfo}${listHtml(game.lastSummary || [], "Tidak ada kejadian.")}
       <h3>${votingOpen() ? "Diskusi &amp; Voting" : "Siang"}</h3>
       ${!votingOpen()
         ? `<p class="muted">Tidak ada voting di Round ${game.round}. Voting dimulai dari Round ${VOTING_FROM_ROUND}.</p>`
         : noVoteToday()
         ? `<p class="muted">Hanya 1 pemain yang bisa di-vote out. Jika suara seri, tidak ada yang di-vote out: langsung lanjut ke malam berikutnya.</p>
-          <ul class="plain vote-list">${players.filter(alive).map((p) =>
-            `<li class="mini"><span class="name">${esc(p.name)}</span><button class="small danger" data-vote="${p.id}">Voted out</button></li>`).join("")}</ul>
+          <ul class="plain vote-list">${players.filter((p) => alive(p) && !p.banished).map((p) =>
+            `<li class="mini"><span class="name">${esc(p.name)}</span><button class="small danger" data-vote="${p.id}">Voted out</button></li>`).join("")}
+          ${players.filter((p) => alive(p) && p.banished).map((p) =>
+            `<li class="mini"><span class="name">${esc(p.name)} <span class="tag banished">Banished</span></span><span class="muted" style="font-size:.8rem">tidak bisa di-vote malam ini</span></li>`).join("")}</ul>
           ${sasquatchHint()}`
         : `<p class="muted">Voting selesai: ${esc(players.filter((p) => p.votedOut && !(game.dayVoted || []).includes(p.id)).map((p) => p.name).join(", "))} di-vote out.</p>`}
       ${game.notes.length ? `<h3>Catatan</h3>${listHtml(game.notes, "")}` : ""}
@@ -808,6 +833,7 @@ function renderGame() {
     b.onclick = () => {
       const p = find(b.dataset.vote);
       if (!p) return;
+      if (p.banished) return; // banished players cannot be voted out this round
       if (!canVoteOut()) return;
       p.votedOut = true;
       // Prince: selamat dari vote out sekali
