@@ -144,6 +144,8 @@ function resolveNight(n, withWitch, withExtra = true) {
     // Cursed diserang Werewolf: tidak mati, menjadi Werewolf malam berikutnya
     if (o.wolfTeam && t.role === "Cursed") {
       events.push({ kind: "convert", target: t.id, role: "Werewolf", cursed: true, text: `${t.name} (Cursed) diserang Werewolf dan menjadi Werewolf malam berikutnya` });
+      // Tandai pemain Cursed sebagai pending — belum jadi Werewolf, tapi Good Side belum menang
+      t.cursedPending = true;
       return;
     }
     // Vampire menyerang Villager: Villager berubah menjadi Vampire (tidak mati)
@@ -596,6 +598,9 @@ function archiveDay() {
   const h = (game.history[game.round] = game.history[game.round] || {});
   h.notes = [...game.notes];
   h.vote = voteText(false);
+  // Catat pemenang jika sudah ada
+  const wins = checkWin();
+  if (wins.length) h.winners = wins.map((w) => w.text.split("\n")[0]); // hanya baris judul
 }
 function historyText() {
   const h = game.history || {};
@@ -613,6 +618,7 @@ function historyText() {
     out.push(...(night.length ? night : ["Tidak ada kejadian"]).map((l) => `- ${l}`));
     if (notes.length) out.push("Catatan:", ...notes.map((l) => `- ${l}`));
     out.push(`Siang: ${isLive ? voteText(true) : e.vote || "-"}`);
+    if (e.winners && e.winners.length) out.push("Pemenang:", ...e.winners.map((w) => `  ${w}`));
   });
   return out.join("\n");
 }
@@ -706,7 +712,9 @@ function checkWin() {
   if (chupa > 0 && chupa >= half) wins.push({ side: "other", text: `Chupacabra menang — ${chupa} dari ${total} pemain tersisa\nAnggota: ${nameList(chupaPlayers())}` });
 
   // Cursed yang berubah jadi Werewolf sudah masuk ke badPlayers() di atas
-  if (bad === 0 && vamp === 0 && chupa === 0 && !alphaPending()) {
+  // Juga cek Cursed yang sedang pending konversi (diserang Werewolf malam ini, belum mati, akan jadi Werewolf)
+  const cursedPending = () => players.some((p) => p.role === "Cursed" && alive(p) && p.cursedPending);
+  if (bad === 0 && vamp === 0 && chupa === 0 && !alphaPending() && !cursedPending()) {
     const gp = goodPlayers();
     wins.push({ side: "good", text: `Good Side menang!\nAnggota: ${nameList(gp)}` });
   }
@@ -808,6 +816,8 @@ function renderGame() {
       </div>`;
   } else {
     const nd = game.nightDeaths || [];
+    const wins = checkWin();
+    const gameOver = wins.length > 0;
     const deathInfo = nd.length > 0
       ? `<p><b>Jumlah Kematian:</b> ${nd.length} pemain — <b>${esc(nd.join(", "))}</b></p>`
       : `<p><b>Jumlah Kematian:</b> 0 pemain (tidak ada yang mati malam ini)</p>`;
@@ -824,7 +834,7 @@ function renderGame() {
           ${sasquatchHint()}`
         : `<p class="muted">Voting selesai: ${esc(players.filter((p) => p.votedOut && !(game.dayVoted || []).includes(p.id)).map((p) => p.name).join(", "))} di-vote out.</p>`}
       ${game.notes.length ? `<h3>Catatan</h3>${listHtml(game.notes, "")}` : ""}
-      <div class="modal-actions"><button id="nextRoundBtn">${votingOpen() && noVoteToday() ? "Seri / tanpa Voted out" : "Lanjut"} → Malam Round ${game.round + 1}</button></div>`;
+      ${!gameOver ? `<div class="modal-actions"><button id="nextRoundBtn">${votingOpen() && noVoteToday() ? "Seri / tanpa Voted out" : "Lanjut"} → Malam Round ${game.round + 1}</button></div>` : `<p class="muted">Permainan selesai. Tekan Akhiri Match untuk memulai baru.</p>`}`;
   }
   const notesNight = game.phase !== "day" && game.notes.length ? `<h3>Catatan</h3>${listHtml(game.notes, "")}` : "";
   panel.innerHTML = `<div class="game-head"><h2>Match Play · Round ${game.round} <span class="badge">${phaseLabel}</span></h2>
@@ -876,7 +886,7 @@ function renderGame() {
       commitNight();
     };
   } else {
-    $("nextRoundBtn").onclick = advanceRound;
+    if (!gameOver && $("nextRoundBtn")) $("nextRoundBtn").onclick = advanceRound;
   }
   saveGame();
 }
