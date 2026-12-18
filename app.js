@@ -121,17 +121,19 @@ function render() {
     const list = players.filter((p) => p.role && ROLES[p.role].side === side);
     $(side + "List").innerHTML = list.map((p) => playerHtml(p, true)).join("");
     $(side + "Count").textContent = countText(list);
-    // Role tersisa (pemain yang masih hidup), dihitung per role
-    const tally = {};
-    list.filter(alive).forEach((p) => { (tally[p.role] = tally[p.role] || []).push(p); });
-    // Nama pemain + semua tag status yang sedang aktif
+    // Role tersisa: flat list semua pemain di side ini, hidup normal, mati di-shade + strikethrough
     const STATUS = [["muted", "Muted"], ["protected", "Protected"], ["shielded", "Shielded"],
       ["witchSaved", "Saved"], ["blobed", "Blobed"], ["culted", "Culted"], ["charmed", "Charmed"], ["banished", "Banished"]];
-    const who = (p) => `<span class="pl">${esc(p.name)}` + STATUS.filter(([k]) => p[k])
-      .map(([k, label]) => ` <span class="tag ${k}">${label}</span>`).join("") + "</span>";
-    const names = ROLE_NAMES[side].filter((r) => tally[r]);
-    $(side + "Remain").innerHTML = names.length
-      ? names.map((r) => `<li><span>${esc(r)}<small class="who">${tally[r].map(who).join("")}</small></span><b>×${tally[r].length}</b></li>`).join("")
+    const aliveInSide = list.filter(alive).length;
+    $(side + "RemainCount").textContent = `${aliveInSide}/${list.length}`;
+    $(side + "Remain").innerHTML = list.length
+      ? list.map((p) => {
+          const dead = !alive(p);
+          const tags = STATUS.filter(([k]) => p[k]).map(([k, label]) => `<span class="tag ${k}">${label}</span>`).join(" ");
+          return `<li class="remain-row${dead ? " remain-dead" : ""}">
+            <span>${dead ? `<s>${esc(p.name)}</s>` : esc(p.name)} <small class="role-label">${dead ? `<s>${esc(p.role)}</s>` : esc(p.role)}</small>${tags ? " " + tags : ""}</span>
+          </li>`;
+        }).join("")
       : "<li><i>Tidak ada</i></li>";
   }
   save();

@@ -112,3 +112,11 @@ ul.log li.convert { border-color: #8e44ad; }
 .tag.witchSaved { background: #27ae60; }
 .hist { width: 100%; min-height: 280px; background: #0f1118; color: inherit; border: 1px solid #3a3f58; border-radius: 6px; padding: 8px; font: .85rem/1.45 ui-monospace, Consolas, monospace; resize: vertical; }
 .tag.banished { background: #2c3e50; }
+.remain-count { margin: 0 0 6px; font-size: .85rem; color: #aab; }
+.pl-dead { opacity: .5; }
+.pl-dead s { color: #aab; text-decoration: line-through; }
+.remain-row { padding: 3px 0; }
+.remain-row s { color: #666; }
+.remain-dead { opacity: .55; background: rgba(0,0,0,.2); border-radius: 4px; padding: 2px 4px; }
+.role-label { color: #aab; font-size: .8rem; }
+.remain-dead .role-label { color: #666; }
