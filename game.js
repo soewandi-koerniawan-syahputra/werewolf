@@ -691,18 +691,25 @@ function checkWin() {
   const cnt = (f) => al.filter(f).length;
   const wins = [];
 
+  // Helper: semua pemain yang pernah/masih di suatu role (termasuk yang sudah mati), dikecualikan yang sudah berpindah side
+  const badPlayers = () => players.filter((p) => isBad(p) || p.wasCursed); // termasuk Cursed yang berubah jadi Werewolf
+  const vampPlayers = () => players.filter((p) => p.role === "Vampire");
+  const chupaPlayers = () => players.filter((p) => p.role === "Chupacabra");
+  // Good Side: pemain yang rolenya masih Good Side (belum berubah jadi Bad/Other)
+  const goodPlayers = () => players.filter((p) => p.role && ROLES[p.role].side === "good" && !p.wasCursed);
+
+  const nameList = (arr) => arr.map((p) => `${p.name}${!alive(p) ? " (†)" : ""}`).join(", ");
+
   const bad = cnt(isBad), vamp = cnt((p) => p.role === "Vampire"), chupa = cnt((p) => p.role === "Chupacabra");
-  const badNames = () => al.filter(isBad).map((p) => p.name).join(", ");
-  const vampNames = () => al.filter((p) => p.role === "Vampire").map((p) => p.name).join(", ");
-  const chupaNames = () => al.filter((p) => p.role === "Chupacabra").map((p) => p.name).join(", ");
-  if (bad > 0 && bad >= half) wins.push({ side: "bad", text: `Bad Side menang — ${bad} dari ${total} pemain tersisa (${badNames()})` });
-  if (vamp > 0 && vamp >= half) wins.push({ side: "other", text: `Vampire menang — ${vamp} dari ${total} pemain tersisa (${vampNames()})` });
-  if (chupa > 0 && chupa >= half) wins.push({ side: "other", text: `Chupacabra menang — ${chupa} dari ${total} pemain tersisa (${chupaNames()})` });
-  // Cursed yang baru berubah jadi Werewolf menang bersama Bad Side
-  const cursedWon = players.filter((p) => p.role === "Werewolf" && p.wasCursed && alive(p));
-  if (cursedWon.length) cursedWon.forEach((p) => wins.push({ side: "bad", text: `${p.name} (dahulu Cursed) menang bersama Bad Side` }));
-  // Alpha Wolf yang sudah mati tapi belum memakai kekuatannya: Good Side belum menang
-  if (bad === 0 && vamp === 0 && chupa === 0 && !alphaPending()) wins.push({ side: "good", text: "Good Side menang (semua Bad Side, Vampire, dan Chupacabra sudah mati)" });
+  if (bad > 0 && bad >= half) wins.push({ side: "bad",   text: `Bad Side menang — ${bad} dari ${total} pemain tersisa\nAnggota: ${nameList(badPlayers())}` });
+  if (vamp > 0 && vamp >= half) wins.push({ side: "other", text: `Vampire menang — ${vamp} dari ${total} pemain tersisa\nAnggota: ${nameList(vampPlayers())}` });
+  if (chupa > 0 && chupa >= half) wins.push({ side: "other", text: `Chupacabra menang — ${chupa} dari ${total} pemain tersisa\nAnggota: ${nameList(chupaPlayers())}` });
+
+  // Cursed yang berubah jadi Werewolf sudah masuk ke badPlayers() di atas
+  if (bad === 0 && vamp === 0 && chupa === 0 && !alphaPending()) {
+    const gp = goodPlayers();
+    wins.push({ side: "good", text: `Good Side menang!\nAnggota: ${nameList(gp)}` });
+  }
 
   // Tanner: di-vote out
   players.filter((p) => p.role === "Tanner" && p.votedOut)
@@ -745,7 +752,7 @@ function winHtml() {
   if (!wins.length && noEnemy && alphaPending()) {
     return `<div class="pending"><b>Alpha Wolf sudah mati, tetapi masih punya satu kesempatan mengubah satu warga menjadi Werewolf di malam berikutnya. Good Side belum menang.</b></div>`;
   }
-  return wins.length ? `<div class="win"><b>🏆 Pemenang</b><ul class="plain">${wins.map((w) => `<li class="${w.side}">${esc(w.text)}</li>`).join("")}</ul></div>` : "";
+  return wins.length ? `<div class="win"><b>🏆 Pemenang</b><ul class="plain">${wins.map((w) => `<li class="${w.side}">${esc(w.text).replace(/\n/g, "<br>")}</li>`).join("")}</ul></div>` : "";
 }
 
 const readSelects = (root, attr, id) => [...root.querySelectorAll(`[${attr}="${id}"]`)].map((s) => s.value);
